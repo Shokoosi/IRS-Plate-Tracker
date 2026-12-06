@@ -1,0 +1,1108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>License Plate Verification &amp; Fee Tracking</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <!-- ExcelJS for true styled .xlsx export with conditional formatting & summary tab -->
+  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+    body { font-family: 'Inter', sans-serif; background-color: #f8fafc; color: #0f172a; }
+    .status-open { background-color: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
+    .status-in-progress { background-color: #dbeafe; color: #1e40af; border: 1px solid #93c5fd; }
+    .status-pending { background-color: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
+    .status-completed { background-color: #dcfce7; color: #166534; border: 1px solid #86efac; }
+    .row-open { background-color: #fff5f5; }
+    .row-in-progress { background-color: #f0f7ff; }
+    .row-pending { background-color: #fffbeb; }
+    .row-completed { background-color: #f0fdf4; }
+  </style>
+</head>
+<body class="min-h-screen">
+
+  <!-- PASSWORD GATE OVERLAY -->
+  <div id="authModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/90 backdrop-blur-sm p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-8 border border-slate-200">
+      <div class="flex items-center gap-3 mb-4">
+        <div class="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center font-bold text-lg">IRS</div>
+        <div>
+          <h1 class="text-lg font-bold text-slate-900 leading-tight">License Plate Verification &amp; Fee Tracking</h1>
+          <p class="text-xs text-slate-500">International Recovery Systems • Team Portal</p>
+        </div>
+      </div>
+      <p class="text-sm text-slate-600 mb-5">Enter the team access password to view live requests, submit new VIN verifications, or update RDN fee statuses.</p>
+      <form id="authForm" class="space-y-4">
+        <div>
+          <label for="passwordInput" class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">Team Password</label>
+          <input id="passwordInput" type="password" required placeholder="Enter password..."
+            class="w-full px-4 py-2.5 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-slate-900 text-sm" />
+        </div>
+        <div id="authError" class="hidden text-xs font-medium text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2"></div>
+        <button id="authBtn" type="submit"
+          class="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-lg text-sm transition flex items-center justify-center gap-2">
+          <span>Unlock Dashboard</span>
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MAIN APPLICATION -->
+  <div id="appContainer" class="hidden">
+    <!-- Top Header -->
+    <header class="bg-slate-900 text-white shadow-md sticky top-0 z-30">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-wrap items-center justify-between gap-4">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-lg bg-blue-600 flex items-center justify-center font-bold text-sm tracking-wide">IRS</div>
+          <div>
+            <h1 class="text-lg sm:text-xl font-bold tracking-tight">License Plate Verification &amp; Fee Tracking</h1>
+            <p class="text-xs text-slate-300">Live Two-Way Sync with Google Sheets (<span id="lastSyncText">Syncing...</span>)</p>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button onclick="openNewModal()"
+            class="bg-blue-600 hover:bg-blue-500 text-white text-xs sm:text-sm font-semibold px-3.5 py-2 rounded-lg shadow transition flex items-center gap-1.5">
+            <span>+ New Request</span>
+          </button>
+          <button onclick="openSpreadsheet()"
+            class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-semibold px-3.5 py-2 rounded-lg shadow transition flex items-center gap-1.5 cursor-pointer">
+            <span>Open Spreadsheet</span>
+            <span aria-hidden="true">&#8599;</span>
+          </button>
+          <button id="exportExcelBtn" onclick="exportStyledExcel()"
+            class="bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-semibold px-3.5 py-2 rounded-lg shadow transition flex items-center gap-1.5 cursor-pointer">
+            <span>Export Excel (.xlsx)</span>
+          </button>
+          <button onclick="fetchRecords(true)"
+            class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs sm:text-sm font-medium px-3 py-2 rounded-lg transition">
+            Refresh
+          </button>
+          <button onclick="logout()"
+            class="bg-slate-800 hover:bg-red-900/60 border border-slate-700 text-slate-300 text-xs font-medium px-3 py-2 rounded-lg transition">
+            Lock
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+      <!-- Toast Banner -->
+      <div id="toastBanner" class="hidden rounded-xl px-4 py-3 text-sm font-medium shadow-sm border"></div>
+
+      <!-- KPI Summary Cards -->
+      <section class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
+        <div class="bg-white rounded-xl p-4 border border-slate-200 shadow-sm">
+          <p class="text-xs font-semibold text-slate-500 uppercase">Total Requests</p>
+          <p id="kpiTotal" class="text-2xl font-bold text-slate-900 mt-1">0</p>
+          <p class="text-[11px] text-slate-400 mt-0.5">All logged VINs</p>
+        </div>
+        <div class="bg-red-50 rounded-xl p-4 border border-red-200 shadow-sm cursor-pointer hover:ring-2 hover:ring-red-300 transition" onclick="quickFilterStatus('Open')">
+          <p class="text-xs font-semibold text-red-800 uppercase">Open</p>
+          <p id="kpiOpen" class="text-2xl font-bold text-red-900 mt-1">0</p>
+          <p class="text-[11px] text-red-700 mt-0.5">Red • Not yet worked</p>
+        </div>
+        <div class="bg-blue-50 rounded-xl p-4 border border-blue-200 shadow-sm cursor-pointer hover:ring-2 hover:ring-blue-300 transition" onclick="quickFilterStatus('In Progress')">
+          <p class="text-xs font-semibold text-blue-800 uppercase">In Progress</p>
+          <p id="kpiInProgress" class="text-2xl font-bold text-blue-900 mt-1">0</p>
+          <p class="text-[11px] text-blue-700 mt-0.5">Blue • Being worked</p>
+        </div>
+        <div class="bg-amber-50 rounded-xl p-4 border border-amber-200 shadow-sm cursor-pointer hover:ring-2 hover:ring-amber-300 transition" onclick="quickFilterStatus('Pending')">
+          <p class="text-xs font-semibold text-amber-800 uppercase">Pending Client</p>
+          <p id="kpiPending" class="text-2xl font-bold text-amber-900 mt-1">0</p>
+          <p class="text-[11px] text-amber-700 mt-0.5">Yellow • Awaiting reply</p>
+        </div>
+        <div class="bg-emerald-50 rounded-xl p-4 border border-emerald-200 shadow-sm cursor-pointer hover:ring-2 hover:ring-emerald-300 transition" onclick="quickFilterStatus('Completed')">
+          <p class="text-xs font-semibold text-emerald-800 uppercase">Completed</p>
+          <p id="kpiCompleted" class="text-2xl font-bold text-emerald-900 mt-1">0</p>
+          <p class="text-[11px] text-emerald-700 mt-0.5">Green • Resolved</p>
+        </div>
+        <div class="bg-pink-50 rounded-xl p-4 border border-pink-200 shadow-sm cursor-pointer hover:ring-2 hover:ring-pink-300 transition" onclick="quickFilterDuplicate()">
+          <p class="text-xs font-semibold text-pink-800 uppercase">Duplicate VINs</p>
+          <p id="kpiDuplicates" class="text-2xl font-bold text-pink-900 mt-1">0</p>
+          <p class="text-[11px] text-pink-700 mt-0.5">Flagged repeat VINs</p>
+        </div>
+      </section>
+
+      <!-- Charts Row -->
+      <section class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="bg-white rounded-xl p-5 border border-slate-200 shadow-sm">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-sm font-bold text-slate-800">Queue Breakdown by Status</h2>
+            <span id="totalFeesBadge" class="text-xs font-semibold bg-slate-100 text-slate-700 px-2.5 py-1 rounded-md">Total Fees: $0.00</span>
+          </div>
+          <div class="h-52">
+            <canvas id="statusChart"></canvas>
+          </div>
+        </div>
+        <div class="bg-white rounded-xl p-5 border border-slate-200 shadow-sm">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-sm font-bold text-slate-800">Requests by Category</h2>
+            <span id="rdnNotifiedBadge" class="text-xs font-semibold bg-slate-100 text-slate-700 px-2.5 py-1 rounded-md">RDN Notified: 0</span>
+          </div>
+          <div class="h-52">
+            <canvas id="typeChart"></canvas>
+          </div>
+        </div>
+      </section>
+
+      <!-- Filters & Search Bar -->
+      <section class="bg-white rounded-xl p-4 border border-slate-200 shadow-sm flex flex-wrap items-center gap-3">
+        <div class="flex-1 min-w-[220px]">
+          <input id="searchInput" type="text" placeholder="Search VIN, Request ID, Liaison, or Notes..."
+            oninput="renderTable()"
+            class="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600" />
+        </div>
+        <select id="statusFilter" onchange="renderTable()"
+          class="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600">
+          <option value="ALL">All Statuses</option>
+          <option value="ACTIVE">Active Only (Open / In Progress / Pending)</option>
+          <option value="Open">Open (Red)</option>
+          <option value="In Progress">In Progress (Blue)</option>
+          <option value="Pending">Pending Client Response (Yellow)</option>
+          <option value="Completed">Completed (Green)</option>
+        </select>
+        <select id="typeFilter" onchange="renderTable()"
+          class="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600">
+          <option value="ALL">All Request Types</option>
+          <option value="License plate verification">License plate verification</option>
+          <option value="Customer/ given name differs from registration">Customer/ given name differs from registration</option>
+          <option value="Oversized fee verification">Oversized fee verification</option>
+          <option value="Other">Other</option>
+        </select>
+        <label class="inline-flex items-center gap-2 text-xs font-semibold text-pink-800 bg-pink-50 border border-pink-200 px-3 py-2 rounded-lg cursor-pointer">
+          <input id="dupOnlyCheckbox" type="checkbox" onchange="renderTable()" class="rounded text-pink-600" />
+          <span>Duplicates Only</span>
+        </label>
+        <button onclick="resetFilters()" class="text-xs font-semibold text-slate-600 hover:text-slate-900 px-2 py-2">Reset</button>
+      </section>
+
+      <!-- Live Requests Table -->
+      <section class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50">
+          <h2 class="text-sm font-bold text-slate-800">Verification &amp; Fee Request Queue (<span id="visibleCount">0</span> shown)</h2>
+          <span class="text-xs text-slate-500">Export Excel downloads a formatted .xlsx workbook with color coding &amp; summary tab</span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-slate-900 text-white text-[11px] uppercase tracking-wider">
+                <th class="py-3 px-3.5">Req ID</th>
+                <th class="py-3 px-3.5">Submitted</th>
+                <th class="py-3 px-3.5">VIN &amp; Duplicate Check</th>
+                <th class="py-3 px-3.5">Request Type &amp; Notes</th>
+                <th class="py-3 px-3.5">Status</th>
+                <th class="py-3 px-3.5">Liaison &amp; RDN Fee Info</th>
+                <th class="py-3 px-3.5 text-center">Days</th>
+                <th class="py-3 px-3.5 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody id="recordsTableBody" class="divide-y divide-slate-200 text-xs sm:text-sm">
+              <tr><td colspan="8" class="py-8 text-center text-slate-500">Loading records from Google Sheets...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- CREATE NEW REQUEST MODAL -->
+  <div id="newModal" class="hidden fixed inset-0 z-40 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-lg w-full border border-slate-200 overflow-hidden">
+      <div class="bg-slate-900 text-white px-6 py-4 flex items-center justify-between">
+        <div>
+          <h3 class="font-bold text-base">Submit New Verification / Fee Request</h3>
+          <p class="text-xs text-slate-300">Appends directly to Google Sheets with automatic duplicate VIN check</p>
+        </div>
+        <button onclick="closeNewModal()" class="text-slate-300 hover:text-white text-xl leading-none">&times;</button>
+      </div>
+      <form id="newRequestForm" class="p-6 space-y-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Submission Date</label>
+            <input id="newDate" type="date" required class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Submitted By</label>
+            <input id="newSubmittedBy" type="text" value="R-Systems" required class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">VIN Number *</label>
+          <input id="newVin" type="text" required maxlength="25" placeholder="e.g., 1HGBH41JXMN109186"
+            oninput="checkLiveDuplicateVin(this.value)"
+            class="w-full px-3 py-2 text-sm font-mono uppercase border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none" />
+          <div id="liveDupWarning" class="hidden mt-1.5 text-xs font-semibold text-pink-800 bg-pink-50 border border-pink-300 rounded-lg px-3 py-2"></div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Request Type *</label>
+          <select id="newType" required class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white">
+            <option value="License plate verification">License plate verification</option>
+            <option value="Customer/ given name differs from registration">Customer/ given name differs from registration</option>
+            <option value="Oversized fee verification">Oversized fee verification</option>
+            <option value="Other">Other</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Request Details / Notes *</label>
+          <textarea id="newDetails" rows="3" required placeholder="Describe what needs to be verified or processed..."
+            class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"></textarea>
+        </div>
+
+        <div class="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+          <button type="button" onclick="closeNewModal()" class="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg">Cancel</button>
+          <button id="createSubmitBtn" type="submit" class="px-5 py-2 text-sm font-semibold bg-blue-600 hover:bg-blue-700 text-white rounded-lg shadow">
+            Submit Request
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- UPDATE REQUEST MODAL -->
+  <div id="editModal" class="hidden fixed inset-0 z-40 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-xl w-full border border-slate-200 overflow-hidden">
+      <div class="bg-slate-900 text-white px-6 py-4 flex items-center justify-between">
+        <div>
+          <h3 class="font-bold text-base">Update Request <span id="editReqIdBadge" class="text-blue-400 font-mono"></span></h3>
+          <p class="text-xs text-slate-300">Client Liaison processing, RDN fee notification &amp; status closure</p>
+        </div>
+        <button onclick="closeEditModal()" class="text-slate-300 hover:text-white text-xl leading-none">&times;</button>
+      </div>
+      <form id="editRequestForm" class="p-6 space-y-4 max-h-[85vh] overflow-y-auto">
+        <input id="editReqId" type="hidden" />
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">VIN</label>
+            <input id="editVin" type="text" required class="w-full px-3 py-2 text-sm font-mono uppercase border border-slate-300 rounded-lg" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Status *</label>
+            <select id="editStatus" onchange="handleEditStatusChange()" class="w-full px-3 py-2 text-sm font-semibold border border-slate-300 rounded-lg bg-white">
+              <option value="Open">Open (Red)</option>
+              <option value="In Progress">In Progress (Blue)</option>
+              <option value="Pending">Pending Client Response (Yellow)</option>
+              <option value="Completed">Completed (Green)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Request Type</label>
+            <select id="editType" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white">
+              <option value="License plate verification">License plate verification</option>
+              <option value="Customer/ given name differs from registration">Customer/ given name differs from registration</option>
+              <option value="Oversized fee verification">Oversized fee verification</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Assigned Liaison</label>
+            <input id="editLiaison" type="text" placeholder="e.g., Kendall" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Original Request Details</label>
+          <textarea id="editDetails" rows="2" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-slate-50"></textarea>
+        </div>
+
+        <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+          <p class="text-xs font-bold uppercase tracking-wider text-slate-700">Oversize Fee &amp; RDN Client Notification</p>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Client Notified (RDN)?</label>
+              <select id="editNotified" onchange="handleNotifiedChange()" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white">
+                <option value="No">No</option>
+                <option value="Yes">Yes</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Notification Date</label>
+              <input id="editNotifiedDate" type="date" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Fee Amount ($)</label>
+              <input id="editFee" type="number" step="0.01" min="0" placeholder="0.00" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white" />
+            </div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Liaison Resolution Notes</label>
+            <textarea id="editResolution" rows="2" placeholder="Add follow-up notes, RDN confirmation, or closure details..."
+              class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"></textarea>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Completed Date</label>
+            <input id="editCompletedDate" type="date" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
+          </div>
+        </div>
+
+        <div class="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+          <button type="button" onclick="closeEditModal()" class="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg">Cancel</button>
+          <button id="editSubmitBtn" type="submit" class="px-5 py-2 text-sm font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded-lg shadow">
+            Save Changes
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    const API_URL = "https://script.google.com/macros/s/AKfycbwZGGmV0GGS_L3eq1fNnSlaBTF8j1FOpnbh2jw7QXuUCDV0YW5UL63-wQWzkiSJC3av/exec";
+    // Paste your Google Sheet URL here as a backup so "Open Spreadsheet" works even before redeploying Apps Script
+    const FALLBACK_SHEET_URL = "";
+
+    let sessionPassword = sessionStorage.getItem("irs_dashboard_pwd") || "";
+    let currentSheetUrl = FALLBACK_SHEET_URL;
+    let allRecords = [];
+    let filteredRecords = [];
+    let statusChartInstance = null;
+    let typeChartInstance = null;
+
+    window.addEventListener("DOMContentLoaded", () => {
+      document.getElementById("newDate").value = todayISO();
+      if (sessionPassword) {
+        verifyAndLoad(sessionPassword, true);
+      }
+    });
+
+    function openSpreadsheet() {
+      if (currentSheetUrl) {
+        window.open(currentSheetUrl, "_blank", "noopener,noreferrer");
+      } else {
+        showToast("Spreadsheet link not received yet. Redeploy Apps Script with the latest Code.gs or set FALLBACK_SHEET_URL.", "warning");
+      }
+    }
+
+    function todayISO() {
+      return new Date().toISOString().split("T")[0];
+    }
+
+    document.getElementById("authForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const pwd = document.getElementById("passwordInput").value.trim();
+      await verifyAndLoad(pwd, false);
+    });
+
+    async function verifyAndLoad(pwd, isAuto) {
+      const btn = document.getElementById("authBtn");
+      const errBox = document.getElementById("authError");
+      errBox.classList.add("hidden");
+      btn.disabled = true;
+      btn.textContent = "Verifying...";
+
+      try {
+        const res = await fetch(`${API_URL}?password=${encodeURIComponent(pwd)}`);
+        const data = await res.json();
+
+        if (data.status === "success") {
+          sessionPassword = pwd;
+          sessionStorage.setItem("irs_dashboard_pwd", pwd);
+          if (data.sheetUrl) currentSheetUrl = data.sheetUrl;
+          document.getElementById("authModal").classList.add("hidden");
+          document.getElementById("appContainer").classList.remove("hidden");
+          allRecords = data.records || [];
+          document.getElementById("lastSyncText").textContent = data.updatedAt || "Just now";
+          updateDashboard();
+        } else {
+          sessionStorage.removeItem("irs_dashboard_pwd");
+          if (!isAuto) {
+            errBox.textContent = data.message || "Invalid password.";
+            errBox.classList.remove("hidden");
+          }
+        }
+      } catch (err) {
+        errBox.textContent = "Connection error reaching Google Sheets API. Please check deployment permissions.";
+        errBox.classList.remove("hidden");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Unlock Dashboard";
+      }
+    }
+
+    function logout() {
+      sessionStorage.removeItem("irs_dashboard_pwd");
+      sessionPassword = "";
+      document.getElementById("appContainer").classList.add("hidden");
+      document.getElementById("authModal").classList.remove("hidden");
+      document.getElementById("passwordInput").value = "";
+    }
+
+    async function fetchRecords(showFeedback = false) {
+      if (!sessionPassword) return;
+      try {
+        const res = await fetch(`${API_URL}?password=${encodeURIComponent(sessionPassword)}`);
+        const data = await res.json();
+        if (data.status === "success") {
+          if (data.sheetUrl) currentSheetUrl = data.sheetUrl;
+          allRecords = data.records || [];
+          document.getElementById("lastSyncText").textContent = data.updatedAt || "Just now";
+          updateDashboard();
+          if (showFeedback) showToast("Synced latest records from Google Sheets.", "success");
+        }
+      } catch (err) {
+        showToast("Failed to refresh data from Google Sheets.", "error");
+      }
+    }
+
+    function updateDashboard() {
+      const vinCounts = {};
+      allRecords.forEach(r => {
+        if (r.vin) vinCounts[r.vin] = (vinCounts[r.vin] || 0) + 1;
+      });
+      allRecords.forEach(r => {
+        r.computedCount = vinCounts[r.vin] || 1;
+        r.isDuplicate = r.computedCount > 1 || (r.duplicateAlert && r.duplicateAlert.startsWith("DUPLICATE"));
+      });
+
+      const total = allRecords.length;
+      const openCnt = allRecords.filter(r => r.status === "Open").length;
+      const progCnt = allRecords.filter(r => r.status === "In Progress").length;
+      const pendCnt = allRecords.filter(r => r.status === "Pending").length;
+      const compCnt = allRecords.filter(r => r.status === "Completed").length;
+      const dupCnt = allRecords.filter(r => r.isDuplicate).length;
+      const rdnCnt = allRecords.filter(r => r.clientNotified === "Yes").length;
+      const totalFees = allRecords.reduce((sum, r) => sum + (Number(r.feeAmount) || 0), 0);
+
+      document.getElementById("kpiTotal").textContent = total;
+      document.getElementById("kpiOpen").textContent = openCnt;
+      document.getElementById("kpiInProgress").textContent = progCnt;
+      document.getElementById("kpiPending").textContent = pendCnt;
+      document.getElementById("kpiCompleted").textContent = compCnt;
+      document.getElementById("kpiDuplicates").textContent = dupCnt;
+      document.getElementById("totalFeesBadge").textContent = `Total Fees: $${totalFees.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      document.getElementById("rdnNotifiedBadge").textContent = `RDN Notified: ${rdnCnt}`;
+
+      renderCharts(openCnt, progCnt, pendCnt, compCnt);
+      renderTable();
+    }
+
+    function renderCharts(openCnt, progCnt, pendCnt, compCnt) {
+      const ctxStatus = document.getElementById("statusChart").getContext("2d");
+      if (statusChartInstance) statusChartInstance.destroy();
+      statusChartInstance = new Chart(ctxStatus, {
+        type: "bar",
+        data: {
+          labels: ["Open", "In Progress", "Pending Client", "Completed"],
+          datasets: [{
+            data: [openCnt, progCnt, pendCnt, compCnt],
+            backgroundColor: ["#ef4444", "#3b82f6", "#f59e0b", "#10b981"],
+            borderRadius: 6
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            y: { beginAtZero: true, ticks: { precision: 0 } },
+            x: { grid: { display: false } }
+          }
+        }
+      });
+
+      const categories = [
+        "License plate verification",
+        "Customer/ given name differs from registration",
+        "Oversized fee verification",
+        "Other"
+      ];
+      const catCounts = categories.map(cat => allRecords.filter(r => r.requestType === cat).length);
+
+      const ctxType = document.getElementById("typeChart").getContext("2d");
+      if (typeChartInstance) typeChartInstance.destroy();
+      typeChartInstance = new Chart(ctxType, {
+        type: "bar",
+        data: {
+          labels: ["Plate Verification", "Name Differs Reg.", "Oversized Fee", "Other"],
+          datasets: [{
+            data: catCounts,
+            backgroundColor: "#1e293b",
+            borderRadius: 6
+          }]
+        },
+        options: {
+          indexAxis: "y",
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { beginAtZero: true, ticks: { precision: 0 } },
+            y: { grid: { display: false } }
+          }
+        }
+      });
+    }
+
+    function renderTable() {
+      const q = document.getElementById("searchInput").value.trim().toLowerCase();
+      const stFilter = document.getElementById("statusFilter").value;
+      const tpFilter = document.getElementById("typeFilter").value;
+      const dupOnly = document.getElementById("dupOnlyCheckbox").checked;
+
+      filteredRecords = allRecords.filter(r => {
+        if (stFilter === "ACTIVE" && r.status === "Completed") return false;
+        if (stFilter !== "ALL" && stFilter !== "ACTIVE" && r.status !== stFilter) return false;
+        if (tpFilter !== "ALL" && r.requestType !== tpFilter) return false;
+        if (dupOnly && !r.isDuplicate) return false;
+        if (q) {
+          const hay = `${r.requestId} ${r.vin} ${r.requestType} ${r.requestDetails} ${r.assignedLiaison} ${r.resolutionNotes}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      document.getElementById("visibleCount").textContent = filteredRecords.length;
+      const tbody = document.getElementById("recordsTableBody");
+
+      if (filteredRecords.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="8" class="py-8 text-center text-slate-500">No matching requests found.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = filteredRecords.map(r => {
+        const rowClass = r.status === "Open" ? "row-open"
+          : r.status === "In Progress" ? "row-in-progress"
+          : r.status === "Pending" ? "row-pending"
+          : "row-completed";
+
+        const badgeClass = r.status === "Open" ? "status-open"
+          : r.status === "In Progress" ? "status-in-progress"
+          : r.status === "Pending" ? "status-pending"
+          : "status-completed";
+
+        const dupBadge = r.isDuplicate
+          ? `<span class="inline-block mt-1 px-2 py-0.5 text-[10px] font-bold rounded bg-pink-100 text-pink-800 border border-pink-300">DUPLICATE (${r.computedCount}x)</span>`
+          : `<span class="inline-block mt-1 text-[10px] text-slate-400">Unique VIN</span>`;
+
+        const feeText = r.feeAmount !== "" && r.feeAmount !== null
+          ? `<span class="font-semibold text-slate-800">$${Number(r.feeAmount).toFixed(2)}</span>`
+          : "";
+
+        const rdnBadge = r.clientNotified === "Yes"
+          ? `<span class="inline-block px-2 py-0.5 text-[10px] font-semibold rounded bg-indigo-100 text-indigo-800">RDN Notified ${r.clientNotificationDate ? "(" + r.clientNotificationDate + ")" : ""}</span>`
+          : `<span class="text-[11px] text-slate-400">RDN: No</span>`;
+
+        return `
+          <tr class="${rowClass} hover:brightness-95 transition">
+            <td class="py-3 px-3.5 font-mono font-semibold text-slate-800 whitespace-nowrap">${escapeHtml(r.requestId)}</td>
+            <td class="py-3 px-3.5 whitespace-nowrap">
+              <div class="font-medium text-slate-800">${escapeHtml(r.submissionDate)}</div>
+              <div class="text-[11px] text-slate-500">${escapeHtml(r.submittedBy)}</div>
+            </td>
+            <td class="py-3 px-3.5 whitespace-nowrap">
+              <div class="font-mono font-bold text-slate-900">${escapeHtml(r.vin)}</div>
+              ${dupBadge}
+            </td>
+            <td class="py-3 px-3.5 max-w-xs">
+              <div class="font-semibold text-slate-900">${escapeHtml(r.requestType)}</div>
+              <div class="text-xs text-slate-600 line-clamp-2">${escapeHtml(r.requestDetails)}</div>
+              ${r.resolutionNotes ? `<div class="text-[11px] text-slate-700 mt-1 italic">Liaison: ${escapeHtml(r.resolutionNotes)}</div>` : ""}
+            </td>
+            <td class="py-3 px-3.5 whitespace-nowrap">
+              <span class="px-2.5 py-1 rounded-full text-xs font-bold ${badgeClass}">${escapeHtml(r.status)}</span>
+              ${r.completedDate ? `<div class="text-[10px] text-emerald-800 mt-1">Closed: ${escapeHtml(r.completedDate)}</div>` : ""}
+            </td>
+            <td class="py-3 px-3.5 whitespace-nowrap">
+              <div class="text-xs font-medium text-slate-800">${r.assignedLiaison ? escapeHtml(r.assignedLiaison) : "<span class='text-slate-400'>Unassigned</span>"}</div>
+              <div class="mt-0.5 flex items-center gap-1.5">${rdnBadge} ${feeText}</div>
+            </td>
+            <td class="py-3 px-3.5 text-center font-semibold text-slate-700">${r.daysOpen}d</td>
+            <td class="py-3 px-3.5 text-right whitespace-nowrap">
+              <button onclick="openEditModal('${escapeHtml(r.requestId)}')"
+                class="px-3 py-1.5 bg-white hover:bg-slate-900 text-slate-800 hover:text-white border border-slate-300 rounded-lg text-xs font-semibold shadow-2xs transition">
+                Update
+              </button>
+            </td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    // STYLED EXCEL (.XLSX) EXPORT MATCHING SPREADSHEET COLORS, FORMULAS & CONDITIONAL FORMATTING
+    async function exportStyledExcel() {
+      const rowsToExport = filteredRecords.length > 0 ? filteredRecords : allRecords;
+      if (!rowsToExport || rowsToExport.length === 0) {
+        showToast("No records available to export.", "error");
+        return;
+      }
+
+      if (typeof ExcelJS === "undefined") {
+        showToast("Excel generator library failed to load. Please check internet connection and refresh.", "error");
+        return;
+      }
+
+      const btn = document.getElementById("exportExcelBtn");
+      btn.disabled = true;
+      btn.textContent = "Building .xlsx...";
+
+      try {
+        const wb = new ExcelJS.Workbook();
+        wb.creator = "International Recovery Systems";
+        wb.created = new Date();
+
+        // Palette matching original spreadsheet
+        const NAVY_DARK = "FF1E293B";
+        const SLATE_SUB = "FF334155";
+        const WHITE = "FFFFFFFF";
+        const ZEBRA_ALT = "FFF8FAFC";
+        const BORDER_GRAY = { style: "thin", color: { argb: "FFCBD5E1" } };
+        const gridBorder = { top: BORDER_GRAY, left: BORDER_GRAY, bottom: BORDER_GRAY, right: BORDER_GRAY };
+
+        const statusStyles = {
+          "Open":        { fill: "FFFEE2E2", font: "FF991B1B" },
+          "In Progress": { fill: "FFDBEAFE", font: "FF1E40AF" },
+          "Pending":     { fill: "FFFEF3C7", font: "FF92400E" },
+          "Completed":   { fill: "FFDCFCE7", font: "FF166534" }
+        };
+        const dupStyle = { fill: "FFFCE7F3", font: "FF9D174D" };
+
+        // ==========================================
+        // TAB 1: Requests_Log
+        // ==========================================
+        const wsLog = wb.addWorksheet("Requests_Log", {
+          views: [{ state: "frozen", ySplit: 4, showGridLines: true }]
+        });
+
+        wsLog.mergeCells("A1:O1");
+        const titleCell = wsLog.getCell("A1");
+        titleCell.value = "INTERNATIONAL RECOVERY SYSTEMS — LICENSE PLATE VERIFICATION & FEE TRACKING";
+        titleCell.font = { name: "Calibri", size: 14, bold: true, color: { argb: WHITE } };
+        titleCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: NAVY_DARK } };
+        titleCell.alignment = { horizontal: "left", vertical: "middle", indent: 1 };
+        wsLog.getRow(1).height = 32;
+
+        wsLog.mergeCells("A2:O2");
+        const subCell = wsLog.getCell("A2");
+        subCell.value = `Exported from Dashboard on ${todayISO()} • Color-coded by Status (Red: Open, Blue: In Progress, Yellow: Pending, Green: Completed)`;
+        subCell.font = { name: "Calibri", size: 9.5, italic: true, color: { argb: WHITE } };
+        subCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: SLATE_SUB } };
+        subCell.alignment = { horizontal: "left", vertical: "middle", indent: 1 };
+        wsLog.getRow(2).height = 20;
+
+        const headers = [
+          "Request ID", "Submission Date", "Submitted By", "VIN",
+          "Request Type", "Request Details / Notes", "Status",
+          "Duplicate VIN Alert", "Assigned Liaison", "Client Notified (RDN)",
+          "Client Notification Date", "Fee Amount ($)", "Liaison Resolution Notes",
+          "Completed Date", "Days Open"
+        ];
+
+        const headerRow = wsLog.getRow(4);
+        headerRow.height = 28;
+        headers.forEach((h, idx) => {
+          const cell = headerRow.getCell(idx + 1);
+          cell.value = h;
+          cell.font = { name: "Calibri", size: 10.5, bold: true, color: { argb: WHITE } };
+          cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: NAVY_DARK } };
+          cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+          cell.border = gridBorder;
+        });
+
+        const endDataRow = 4 + rowsToExport.length;
+
+        rowsToExport.forEach((r, idx) => {
+          const rowNum = 5 + idx;
+          const row = wsLog.getRow(rowNum);
+          row.height = 22;
+
+          const feeVal = r.feeAmount !== "" && r.feeAmount !== null && !isNaN(Number(r.feeAmount))
+            ? Number(r.feeAmount)
+            : null;
+
+          row.values = [
+            r.requestId,
+            r.submissionDate,
+            r.submittedBy,
+            r.vin,
+            r.requestType,
+            r.requestDetails,
+            r.status,
+            { formula: `IF(D${rowNum}="","",IF(COUNTIF($D$5:$D$${Math.max(endDataRow, 500)},D${rowNum})>1,"DUPLICATE ("&COUNTIF($D$5:$D$${Math.max(endDataRow, 500)},D${rowNum})&"x)","Unique"))` },
+            r.assignedLiaison,
+            r.clientNotified,
+            r.clientNotificationDate,
+            feeVal,
+            r.resolutionNotes,
+            r.completedDate,
+            Number(r.daysOpen) || 0
+          ];
+
+          const stStyle = statusStyles[r.status];
+          const rowFillColor = stStyle ? stStyle.fill : (rowNum % 2 === 1 ? ZEBRA_ALT : WHITE);
+          const rowFontColor = stStyle ? stStyle.font : "FF0F172A";
+
+          for (let c = 1; c <= 15; c++) {
+            const cell = row.getCell(c);
+            cell.border = gridBorder;
+            cell.alignment = [1, 2, 3, 4, 7, 8, 9, 10, 11, 14, 15].includes(c)
+              ? { horizontal: "center", vertical: "middle" }
+              : { horizontal: "left", vertical: "middle", wrapText: true };
+
+            if (c === 12) cell.numFmt = "$#,##0.00";
+            if (c === 15) cell.numFmt = "0";
+
+            // Highlight Duplicate VIN & Alert columns in Pink just like the master spreadsheet
+            if (r.isDuplicate && (c === 4 || c === 8)) {
+              cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: dupStyle.fill } };
+              cell.font = { name: "Calibri", size: 10, bold: true, color: { argb: dupStyle.font } };
+            } else {
+              cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: rowFillColor } };
+              cell.font = { name: "Calibri", size: 10, bold: Boolean(stStyle), color: { argb: rowFontColor } };
+            }
+          }
+        });
+
+        // Add native Excel Conditional Formatting rules for dynamic editing in Excel
+        const cfRange = `A5:O${Math.max(endDataRow + 50, 250)}`;
+        Object.entries(statusStyles).forEach(([statusLabel, st]) => {
+          wsLog.addConditionalFormatting({
+            ref: cfRange,
+            rules: [{
+              type: "expression",
+              formulae: [`$G5="${statusLabel}"`],
+              style: {
+                fill: { type: "pattern", pattern: "solid", bgColor: { argb: st.fill } },
+                font: { bold: true, color: { argb: st.font } }
+              }
+            }]
+          });
+        });
+
+        wsLog.addConditionalFormatting({
+          ref: `D5:D${Math.max(endDataRow + 50, 250)}`,
+          rules: [{
+            type: "expression",
+            formulae: [`LEFT($H5,9)="DUPLICATE"`],
+            style: {
+              fill: { type: "pattern", pattern: "solid", bgColor: { argb: dupStyle.fill } },
+              font: { bold: true, color: { argb: dupStyle.font } }
+            }
+          }]
+        });
+
+        wsLog.addConditionalFormatting({
+          ref: `H5:H${Math.max(endDataRow + 50, 250)}`,
+          rules: [{
+            type: "expression",
+            formulae: [`LEFT($H5,9)="DUPLICATE"`],
+            style: {
+              fill: { type: "pattern", pattern: "solid", bgColor: { argb: dupStyle.fill } },
+              font: { bold: true, color: { argb: dupStyle.font } }
+            }
+          }]
+        });
+
+        const colWidths = [14, 16, 15, 22, 36, 42, 16, 20, 18, 18, 20, 15, 38, 16, 12];
+        colWidths.forEach((w, i) => { wsLog.getColumn(i + 1).width = w; });
+        wsLog.autoFilter = `A4:O${Math.max(endDataRow, 5)}`;
+
+        // ==========================================
+        // TAB 2: Summary_Dashboard
+        // ==========================================
+        const wsSum = wb.addWorksheet("Summary_Dashboard", {
+          views: [{ showGridLines: true }]
+        });
+
+        wsSum.mergeCells("A1:D1");
+        const sumTitle = wsSum.getCell("A1");
+        sumTitle.value = "EXECUTIVE SUMMARY — LICENSE PLATE VERIFICATION & FEE TRACKING";
+        sumTitle.font = { name: "Calibri", size: 13, bold: true, color: { argb: WHITE } };
+        sumTitle.fill = { type: "pattern", pattern: "solid", fgColor: { argb: NAVY_DARK } };
+        sumTitle.alignment = { horizontal: "left", vertical: "middle", indent: 1 };
+        wsSum.getRow(1).height = 30;
+
+        const sumHeaders = ["Metric", "Count / Value", "Operational Definition"];
+        const sHeadRow = wsSum.getRow(3);
+        sHeadRow.height = 24;
+        sumHeaders.forEach((h, i) => {
+          const c = sHeadRow.getCell(i + 1);
+          c.value = h;
+          c.font = { name: "Calibri", size: 10.5, bold: true, color: { argb: WHITE } };
+          c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: NAVY_DARK } };
+          c.alignment = { horizontal: i === 1 ? "center" : "left", vertical: "middle" };
+          c.border = gridBorder;
+        });
+
+        const maxRef = Math.max(endDataRow, 500);
+        const kpiDefs = [
+          ["Total Requests Received", { formula: `COUNTA(Requests_Log!D5:D${maxRef})` }, "Total VIN requests in exported report", null],
+          ["Open (Not Yet Worked)", { formula: `COUNTIF(Requests_Log!G5:G${maxRef},"Open")` }, "Red — Newly submitted, awaiting liaison pickup", statusStyles["Open"]],
+          ["In Progress", { formula: `COUNTIF(Requests_Log!G5:G${maxRef},"In Progress")` }, "Blue — Currently being researched/processed", statusStyles["In Progress"]],
+          ["Pending Client Response", { formula: `COUNTIF(Requests_Log!G5:G${maxRef},"Pending")` }, "Yellow — Awaiting client authorization or RDN fee approval", statusStyles["Pending"]],
+          ["Completed / Closed", { formula: `COUNTIF(Requests_Log!G5:G${maxRef},"Completed")` }, "Green — Resolved and closed", statusStyles["Completed"]],
+          ["Duplicate VIN Alerts (Rows)", { formula: `COUNTIF(Requests_Log!H5:H${maxRef},"DUPLICATE*")` }, "Rows flagged with repeated VINs requiring review", dupStyle],
+          ["Oversized Fee Requests (RDN Notified)", { formula: `COUNTIFS(Requests_Log!E5:E${maxRef},"Oversized fee verification",Requests_Log!J5:J${maxRef},"Yes")` }, "Oversize fee requests where client was notified via RDN", null],
+          ["Total Oversize / Extra Fees ($)", { formula: `SUM(Requests_Log!L5:L${maxRef})` }, "Cumulative dollar amount logged across fee requests", null]
+        ];
+
+        kpiDefs.forEach(([label, formulaObj, desc, st], idx) => {
+          const r = wsSum.getRow(4 + idx);
+          r.height = 22;
+          const c1 = r.getCell(1);
+          const c2 = r.getCell(2);
+          const c3 = r.getCell(3);
+
+          c1.value = label;
+          c2.value = formulaObj;
+          c3.value = desc;
+
+          c1.font = { name: "Calibri", size: 10.5, bold: true, color: { argb: st ? st.font : "FF0F172A" } };
+          c2.font = { name: "Calibri", size: 11, bold: true, color: { argb: st ? st.font : NAVY_DARK } };
+          c3.font = { name: "Calibri", size: 10, color: { argb: "FF475569" } };
+
+          if (st) {
+            c1.fill = { type: "pattern", pattern: "solid", fgColor: { argb: st.fill } };
+            c2.fill = { type: "pattern", pattern: "solid", fgColor: { argb: st.fill } };
+          }
+          c3.fill = { type: "pattern", pattern: "solid", fgColor: { argb: ZEBRA_ALT } };
+
+          c1.alignment = { horizontal: "left", vertical: "middle" };
+          c2.alignment = { horizontal: "center", vertical: "middle" };
+          c3.alignment = { horizontal: "left", vertical: "middle" };
+          c2.numFmt = label.includes("$") ? "$#,##0.00" : "#,##0";
+
+          [c1, c2, c3].forEach(c => { c.border = gridBorder; });
+        });
+
+        wsSum.getColumn(1).width = 42;
+        wsSum.getColumn(2).width = 18;
+        wsSum.getColumn(3).width = 54;
+
+        // Trigger download
+        const buffer = await wb.xlsx.writeBuffer();
+        const blob = new Blob([buffer], {
+          type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `License_Plate_Verification_Fee_Report_${todayISO()}.xlsx`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+
+        showToast(`Exported ${rowsToExport.length} records to styled Excel (.xlsx) with color formatting & Summary tab.`, "success");
+      } catch (err) {
+        console.error(err);
+        showToast("Error generating Excel file: " + err.message, "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Export Excel (.xlsx)";
+      }
+    }
+
+    function quickFilterStatus(status) {
+      document.getElementById("statusFilter").value = status;
+      document.getElementById("dupOnlyCheckbox").checked = false;
+      renderTable();
+    }
+
+    function quickFilterDuplicate() {
+      document.getElementById("statusFilter").value = "ALL";
+      document.getElementById("dupOnlyCheckbox").checked = true;
+      renderTable();
+    }
+
+    function resetFilters() {
+      document.getElementById("searchInput").value = "";
+      document.getElementById("statusFilter").value = "ALL";
+      document.getElementById("typeFilter").value = "ALL";
+      document.getElementById("dupOnlyCheckbox").checked = false;
+      renderTable();
+    }
+
+    function openNewModal() {
+      document.getElementById("newRequestForm").reset();
+      document.getElementById("newDate").value = todayISO();
+      document.getElementById("newSubmittedBy").value = "R-Systems";
+      document.getElementById("liveDupWarning").classList.add("hidden");
+      document.getElementById("newModal").classList.remove("hidden");
+    }
+
+    function closeNewModal() {
+      document.getElementById("newModal").classList.add("hidden");
+    }
+
+    function checkLiveDuplicateVin(val) {
+      const clean = val.trim().toUpperCase();
+      const warn = document.getElementById("liveDupWarning");
+      if (!clean) {
+        warn.classList.add("hidden");
+        return;
+      }
+      const matches = allRecords.filter(r => r.vin === clean);
+      if (matches.length > 0) {
+        const summary = matches.map(m => `${m.requestId} (${m.status})`).join(", ");
+        warn.innerHTML = `Duplicate VIN Alert: This VIN already exists in ${matches.length} record(s) — ${escapeHtml(summary)}. You may still submit if reassigned or new.`;
+        warn.classList.remove("hidden");
+      } else {
+        warn.classList.add("hidden");
+      }
+    }
+
+    document.getElementById("newRequestForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById("createSubmitBtn");
+      btn.disabled = true;
+      btn.textContent = "Submitting...";
+
+      const payload = {
+        password: sessionPassword,
+        action: "create",
+        submissionDate: document.getElementById("newDate").value,
+        submittedBy: document.getElementById("newSubmittedBy").value.trim(),
+        vin: document.getElementById("newVin").value.trim().toUpperCase(),
+        requestType: document.getElementById("newType").value,
+        requestDetails: document.getElementById("newDetails").value.trim(),
+        status: "Open"
+      };
+
+      try {
+        const res = await fetch(API_URL, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (data.status === "success") {
+          closeNewModal();
+          const isDup = data.duplicateAlert && data.duplicateAlert.startsWith("DUPLICATE");
+          showToast(
+            isDup
+              ? `Added ${data.requestId} — WARNING: ${data.duplicateAlert} flagged in sheet!`
+              : `Request ${data.requestId} added successfully.`,
+            isDup ? "warning" : "success"
+          );
+          await fetchRecords(false);
+        } else {
+          showToast(data.message || "Error creating request.", "error");
+        }
+      } catch (err) {
+        showToast("Network error submitting request.", "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Submit Request";
+      }
+    });
+
+    function openEditModal(reqId) {
+      const rec = allRecords.find(r => r.requestId === reqId);
+      if (!rec) return;
+
+      document.getElementById("editReqId").value = rec.requestId;
+      document.getElementById("editReqIdBadge").textContent = rec.requestId;
+      document.getElementById("editVin").value = rec.vin;
+      document.getElementById("editStatus").value = rec.status || "Open";
+      document.getElementById("editType").value = rec.requestType || "License plate verification";
+      document.getElementById("editLiaison").value = rec.assignedLiaison || "";
+      document.getElementById("editDetails").value = rec.requestDetails || "";
+      document.getElementById("editNotified").value = rec.clientNotified || "No";
+      document.getElementById("editNotifiedDate").value = rec.clientNotificationDate || "";
+      document.getElementById("editFee").value = rec.feeAmount !== "" ? rec.feeAmount : "";
+      document.getElementById("editResolution").value = rec.resolutionNotes || "";
+      document.getElementById("editCompletedDate").value = rec.completedDate || "";
+
+      document.getElementById("editModal").classList.remove("hidden");
+    }
+
+    function closeEditModal() {
+      document.getElementById("editModal").classList.add("hidden");
+    }
+
+    function handleEditStatusChange() {
+      const st = document.getElementById("editStatus").value;
+      const compDateInput = document.getElementById("editCompletedDate");
+      if (st === "Completed" && !compDateInput.value) {
+        compDateInput.value = todayISO();
+      }
+    }
+
+    function handleNotifiedChange() {
+      const notified = document.getElementById("editNotified").value;
+      const notifDateInput = document.getElementById("editNotifiedDate");
+      if (notified === "Yes" && !notifDateInput.value) {
+        notifDateInput.value = todayISO();
+      }
+    }
+
+    document.getElementById("editRequestForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById("editSubmitBtn");
+      btn.disabled = true;
+      btn.textContent = "Saving...";
+
+      const payload = {
+        password: sessionPassword,
+        action: "update",
+        requestId: document.getElementById("editReqId").value,
+        vin: document.getElementById("editVin").value.trim().toUpperCase(),
+        status: document.getElementById("editStatus").value,
+        requestType: document.getElementById("editType").value,
+        assignedLiaison: document.getElementById("editLiaison").value.trim(),
+        requestDetails: document.getElementById("editDetails").value.trim(),
+        clientNotified: document.getElementById("editNotified").value,
+        clientNotificationDate: document.getElementById("editNotifiedDate").value,
+        feeAmount: document.getElementById("editFee").value,
+        resolutionNotes: document.getElementById("editResolution").value.trim(),
+        completedDate: document.getElementById("editCompletedDate").value
+      };
+
+      try {
+        const res = await fetch(API_URL, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (data.status === "success") {
+          closeEditModal();
+          showToast(`Updated ${payload.requestId} in Google Sheets.`, "success");
+          await fetchRecords(false);
+        } else {
+          showToast(data.message || "Error updating request.", "error");
+        }
+      } catch (err) {
+        showToast("Network error saving update.", "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Save Changes";
+      }
+    });
+
+    function showToast(msg, type) {
+      const el = document.getElementById("toastBanner");
+      el.className = "rounded-xl px-4 py-3 text-sm font-medium shadow-sm border ";
+      if (type === "success") {
+        el.className += "bg-emerald-50 text-emerald-900 border-emerald-200";
+      } else if (type === "warning") {
+        el.className += "bg-pink-50 text-pink-900 border-pink-300";
+      } else {
+        el.className += "bg-red-50 text-red-900 border-red-200";
+      }
+      el.textContent = msg;
+      el.classList.remove("hidden");
+      setTimeout(() => el.classList.add("hidden"), 6000);
+    }
+
+    function escapeHtml(str) {
+      if (str === null || str === undefined) return "";
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+  </script>
+</body>
+</html>
